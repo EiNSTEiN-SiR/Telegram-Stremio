@@ -181,6 +181,15 @@ async def safe_search(title: str, type_: str, year: Optional[int] = None):
         try:
             results = await raw_search(title, type_, search_year)
             best = await pick_best(results, title, year, type_)
+            # Strict year filtering is a common miss: TMDB filters by the
+            # year the filename claimed, so a file dated a year early / late
+            # (or with a mis-parsed year) returns the right title in the
+            # list but pick_best rejects it. Retry once without the year
+            # filter before giving up, scoring on title alone.
+            if best is None and search_year:
+                results_no_year = await raw_search(title, type_, None)
+                if results_no_year:
+                    best = await pick_best(results_no_year, title, None, type_)
             if best is None and results:
                 top = results[0]
                 top_title = getattr(top, "title" if type_ == "movie" else "name", "?")
