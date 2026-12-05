@@ -219,10 +219,59 @@ def score_candidate_aliases(
     return best
 
 
+# Noise tokens bot / release filenames leave in a parsed title, e.g.
+# "Clayface 2026 1080p REPACK WEB-DL AAC5 1 H 264-DUDU" -> "Clayface".
+# These are never part of a real movie / show title, so stripping them
+# lets TMDB / Cinemeta match on the clean title instead of failing on
+# the polluted one. Kept deliberately narrow: only well-known source,
+# codec, audio, quality and repack tokens, plus a trailing release-group
+# suffix, are removed.
+_SEARCH_NOISE_RE = re.compile(
+    r"(?i)\b(?:"
+    r"repack|proper|rerip|remux|"
+    r"web-?dl|webrip|bluray|blu-?ray|bdrip|brrip|hdrip|hdtv|"
+    r"amzn|nf|hbo|dsnp|"
+    r"x264|x265|h\.?264|h\.?265|hevc|avc|10bit|8bit|"
+    r"aac(?:\s*\d+(?:\s+\d+)?(?:\.\d+)?)?|ac-?3|e?ac-?3|dts(?:-?hd)?|truehd|atmos|dd\+?|"
+    r"multi(?:\s*audio)?|dual(?:\s*audio)?|esub|subs?|"
+    r"\d{3,4}p|\d{3,4}x\d{3,4}"
+    r")\b"
+)
+_H264_SPACED_RE = re.compile(r"(?i)\bh\s*264\b|\bh\s*265\b")
+_RELEASE_GROUP_SUFFIX_RE = re.compile(r"(?i)[\s._-]*-[A-Z0-9]{3,}(?:\.[a-z0-9]{2,4})?$")
+
+
+def clean_search_title(title: str) -> str:
+    """Return a provider-search title with release noise stripped.
+
+    "Clayface 2026 1080p REPACK WEB-DL AAC5 1 H 264-DUDU.mkv"
+    -> "Clayface". A title that is only noise returns "".
+    """
+    if not title:
+        return ""
+    t = str(title).strip()
+    # Drop a file extension if one is still attached.
+    t = re.sub(r"\.[a-z0-9]{2,4}$", " ", t, flags=re.I).strip()
+    t = re.sub(r"\[[^\]]{1,40}\]", " ", t)
+    t = _RELEASE_GROUP_SUFFIX_RE.sub(" ", t)
+    t = _H264_SPACED_RE.sub(" ", t)
+    t = _SEARCH_NOISE_RE.sub(" ", t)
+    # A bare year is kept out of the search title; the year is passed
+    # separately to the providers.
+    t = re.sub(r"(?:^|[\s._\-])((?:19|20)\d{2})(?:[\s._\-]|$)", " ", t)
+    t = re.sub(r"[\s._\-]+", " ", t).strip(" -")
+    return t
+
+
 def build_query_variants(title: str, year: Optional[int] = None) -> list:
     variants = [title]
+    cleaned = clean_search_title(title)
+    if cleaned and cleaned.lower() != title.lower():
+        variants.append(cleaned)
     if year:
         variants.append(f"{title} {year}")
+        if cleaned and cleaned.lower() != title.lower():
+            variants.append(f"{cleaned} {year}")
     stripped = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", title)).strip()
     if stripped and stripped.lower() != title.lower():
         variants.append(stripped)
