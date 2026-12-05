@@ -7,7 +7,7 @@ import traceback
 import PTN
 from guessit import guessit as _guessit
 
-from Backend.helper.metadata.common import COMBINED_EPISODE_BASE, COMBINED_SEASON, first
+from Backend.helper.metadata.common import COMBINED_EPISODE_BASE, COMBINED_SEASON, clean_search_title, first
 from Backend.helper.split_files import parse_combined_episodes, parse_split_info, strip_part_suffix
 from Backend.logger import LOGGER
 
@@ -77,6 +77,14 @@ def parse_media_name(name: str) -> dict:
 
     if not parsed["quality"] and (m := _RES_GLUED_RE.search(name)):
         parsed["quality"] = m.group(0).lower()
+
+    # Bot / release filenames pollute the PTN / GuessIt title with codec,
+    # audio and source tokens, e.g. "Clayface ... AAC5 1 H 264-DUDU".
+    # Clean it here so every provider searches on the real title.
+    if parsed.get("title"):
+        cleaned_title = clean_search_title(str(parsed["title"]))
+        if cleaned_title:
+            parsed["title"] = cleaned_title
 
     # Normalize season 0 → None (specials folder only, not a real season for routing)
     try:
