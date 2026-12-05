@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from Backend.helper.metadata.common import split_default_id, title_similarity, CINEMETA_THRESHOLD
+from Backend.helper.metadata.common import clean_search_title, split_default_id, title_similarity, CINEMETA_THRESHOLD
 from Backend.helper.metadata.providers import cinemeta, kitsu, tmdb, tvdb
 from Backend.logger import LOGGER
 
@@ -67,6 +67,32 @@ async def resolve_movie(
                 )
         except Exception as e:
             LOGGER.warning(f"Cinemeta movie fetch failed [{title}]: {e}")
+
+    # Relaxed second pass for bot / release filenames: the title that
+    # reached the providers may still carry noise, and the year may be
+    # wrong. Try once more with the cleaned title and no year filter,
+    # TMDB first, then Cinemeta. This is what rescues files like
+    # "Clayface 2026 1080p REPACK WEB-DL AAC5 1 H 264-DUDU.mkv" and
+    # "Hawa.2022.1080p.AMZN.WEB-DL.mkv" when the first pass misses.
+    cleaned = clean_search_title(title)
+    if cleaned and cleaned.lower() != (title or "").lower():
+        LOGGER.info(f"[MOVIE] Relaxed retry for '{title}' -> '{cleaned}' (no year)")
+        hit = await tmdb.safe_search(cleaned, "movie", None)
+        if hit:
+            movie = await tmdb.details("movie", hit.id)
+            if movie:
+                LOGGER.info(f"[MOVIE] TMDB relaxed hit for '{cleaned}'")
+                return tmdb.build_movie_payload(movie, quality, encoded_string)
+        relaxed_imdb = await cinemeta.safe_search(cleaned, "movie", None)
+        if relaxed_imdb:
+            try:
+                detail = await cinemeta.cached_detail(relaxed_imdb, "movie")
+                if detail:
+                    sim = title_similarity(cleaned, detail.get("title", ""))
+                    if sim >= CINEMETA_THRESHOLD:
+                        return cinemeta.build_movie_payload(detail, relaxed_imdb, cleaned, quality, encoded_string)
+            except Exception as e:
+                LOGGER.warning(f"Cinemeta relaxed movie fetch failed [{cleaned}]: {e}")
 
     LOGGER.info(f"[MOVIE] No metadata for '{title}' (year={year})")
     return None
